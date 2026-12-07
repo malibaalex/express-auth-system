@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import { OTP } from "@/core/utils/utils-constants.js"
-import BaseAuthController from "@/core/base/controller/base-auth-controller.js"
+import BaseAuthController from "@/app/controllers/auth/base-auth-controller.js"
 import { ValidatorTypes } from "@/app/validators/index.js"
 
 const INVALID = "invalid or expired code"

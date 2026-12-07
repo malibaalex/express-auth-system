@@ -3,7 +3,7 @@ import passport from "passport"
 import Strategies from "@/core/strategie/index.js"
 import { GoogleAuthProfile } from "@/core/strategie/strategy-google.js"
 import type { UserWithProfile } from "@/types/user.js"
-import BaseAuthController from "@/core/base/controller/base-auth-controller.js"
+import BaseAuthController from "@/app/controllers/auth/base-auth-controller.js"
 
 const PROVIDER = "google"
 

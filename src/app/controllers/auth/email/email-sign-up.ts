@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import { HTTP_MSG } from "@/core/utils/utils-constants.js"
-import BaseAuthController from "@/core/base/controller/base-auth-controller.js"
+import BaseAuthController from "@/app/controllers/auth/base-auth-controller.js"
 import { ValidatorTypes } from "@/app/validators/index.js"
 
 class SignUpController extends BaseAuthController {
