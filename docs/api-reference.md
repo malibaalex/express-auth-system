@@ -1,34 +1,288 @@
-# API doc updates
+# API Reference
 
-Three changes to your API reference. Each says where it goes.
+All routes are mounted under `/api`, except the welcome route.
 
----
+## Endpoints
 
-## 1. Endpoints table
-
-Append these rows to the table under `## Endpoints`. The Posts rows were missing from the table even though the Posts section exists.
-
-```md
-| GET | `/api/posts/list` | Yes | `posts:read` | List posts, newest first |
-| POST | `/api/posts/create` | Yes | `posts:create` | Create a post |
-| GET | `/api/posts/:id` | Yes | `posts:read` | Get one post |
-| PATCH | `/api/posts/:id` | Yes | `posts:update:own` or `posts:update:any` | Update a post |
-| DELETE | `/api/posts/:id` | Yes | `posts:delete:own` or `posts:delete:any` | Delete a post |
+| Method | Path | Auth | Permission | Description |
+|---|---|---|---|---|
+| GET | `/` | No | | Welcome message |
+| GET | `/api/auth/google/redirect` | No | | Start Google sign-in (302 to Google) |
+| GET | `/api/auth/google/callback` | No | | Finish Google sign-in (sets cookies, 302 to the app) |
+| POST | `/api/auth/email/sign-up` | No | | Create a pending account and email a code |
+| POST | `/api/auth/otp/verify` | No | | Verify the email with the code and sign in |
+| POST | `/api/auth/otp/send` | No | | Send a new verification code |
+| POST | `/api/auth/email/sign-in` | No | | Sign in with email and password |
+| POST | `/api/auth/password/forgot` | No | | Email a password reset code |
+| POST | `/api/auth/password/reset` | No | | Set a new password with the code |
+| POST | `/api/auth/refresh` | Refresh cookie | | Rotate the refresh token, issue a new access token |
+| POST | `/api/auth/logout` | No | | Revoke the current refresh token, clear cookies |
+| GET | `/api/auth/me` | Yes | | Current user with roles and permissions |
+| PATCH | `/api/auth/me` | Yes | | Update the current user's profile |
 | GET | `/api/admin/users` | Yes | `ADMIN` role | List users |
 | GET | `/api/admin/users/:userId` | Yes | `ADMIN` role | Get one user |
 | POST | `/api/admin/users/:userId/roles` | Yes | `ADMIN` role | Add or remove a role |
 | DELETE | `/api/admin/users/:userId` | Yes | `ADMIN` role | Delete a user |
+
+## Response format
+
+Every response, success or error, uses the same envelope:
+
+```json
+{
+  "status": 200,
+  "message": "success",
+  "timestamp": "2026-11-18T09:30:00.000Z",
+  "requestId": "…",
+  "data": {}
+}
 ```
 
-Also change the first line of the doc to: `All routes are mounted under `/api`, except the welcome route and the static files in `public/`.`
+`data` is omitted when there's nothing to return, including on errors. Validation errors (400) put the first failing rule in `message`, for example `"invalid email address"`.
+
+### The user object
+
+Returned by sign-in, OTP verify, refresh, `GET /me` and `PATCH /me`. It never contains the password hash.
+
+```json
+{
+  "userId": "0b9f…",
+  "email": "jane@example.com",
+  "fullName": "Jane Roe",
+  "avatarUrl": null,
+  "emailVerified": true,
+  "roles": ["USER"],
+  "permissions": ["posts:read", "posts:create", "posts:update:own", "posts:delete:own"]
+}
+```
+
+`roles` and `permissions` are for the UI (show or hide controls). The server enforces them on every request regardless of what the client does.
+
+## Authentication
+
+- **Access token:** 15 minutes by default. Sent as the `access_token` HttpOnly cookie (path `/api`) or as `Authorization: Bearer <token>`.
+- **Refresh token:** 7 days by default. `refresh_token` HttpOnly cookie (path `/api/auth`). Only a SHA-256 hash is stored. It is rotated on every refresh.
+- **Cookies:** `sameSite=strict`, and `secure` when `NODE_ENV=production` (requires HTTPS). The OAuth `oauth_state` cookie is `lax` and signed, because it must survive the redirect back from Google.
+- **Every authenticated request** reloads the user, their roles and their permissions from the database. A disabled account is rejected immediately, and a role change applies on the next request.
+- **Passwords:** Argon2id (memory 19,456 KiB, 2 passes, 1 lane, random 16-byte salt).
+- **OTP codes:** 6 digits, valid 10 minutes, one resend per 60 seconds, 5 attempts per code. Stored hashed with Argon2id.
+
+## Authorization
+
+Roles bundle permissions, and routes check permissions.
+
+| Permission | `USER` | `ADMIN` |
+|---|---|---|
+| `posts:read` | yes | yes |
+| `posts:create` | yes | yes |
+| `posts:update:own` | yes | yes |
+| `posts:delete:own` | yes | yes |
+| `posts:update:any` | | yes |
+| `posts:delete:any` | | yes |
+| `users:read`, `users:write` | | yes |
+
+Every new account (email or Google) gets the `USER` role.
+
+## Errors
+
+| Status | Meaning |
+|---|---|
+| 400 | Validation failed, or an invalid or expired code |
+| 401 | Not authenticated, or bad credentials |
+| 403 | Authenticated but not allowed (permission, disabled account, unverified email) |
+| 404 | Resource or route not found |
+| 405 | Method not allowed |
+| 409 | Email already registered |
+| 429 | Rate limit exceeded. Check the `Retry-After` header (seconds) |
+| 500 | Server error |
+
+## Rate limiting
+
+Every route has its own limit, shown in each section. Requests are counted per IP, and per IP and email when the body contains an `email`. A blocked request returns 429 with `Retry-After`. Allowed requests include `RateLimit-Limit` and `RateLimit-Remaining` headers. Counters are held in memory, so they reset on restart and aren't shared between instances.
 
 ---
 
-## 2. Admin section
+## Google sign-in
 
-Add this between `## Posts` and `## Example: sign up and call a protected route`.
+### `GET /api/auth/google/redirect`
 
-````md
+Starts the flow. Generates a random `state`, stores it in a signed `oauth_state` cookie (10 minutes) and redirects to Google.
+
+- **Success:** `302` to `accounts.google.com`
+- **Rate limit:** 20 per 5 minutes
+
+### `GET /api/auth/google/callback`
+
+Google redirects here after consent.
+
+| Query | Required | Notes |
+|---|---|---|
+| `state` | yes | Must match the `oauth_state` cookie. Single use |
+| `code` | on success | Sent by Google |
+| `error` | no | Sent by Google when the user cancels (for example `access_denied`) |
+
+**Success:** sets both cookies and redirects `302` to `APP_URL`. The account is resolved like this:
+
+1. A Google account already linked: sign in.
+2. Email not registered: create a verified user with the `USER` role.
+3. Email already registered: link Google to it. If that account was still unverified, it becomes verified and **its password is removed**, so whoever pre-registered the email can't keep access.
+
+| Status | When |
+|---|---|
+| 400 | `state` missing |
+| 401 | The user cancelled, or Google authentication failed |
+| 403 | `state` doesn't match the cookie, Google's email isn't verified, or the account is disabled |
+| 500 | Database failure |
+
+Errors are JSON, so a browser shows raw JSON. **Rate limit:** 20 per 5 minutes.
+
+---
+
+## Email sign-up and verification
+
+New accounts are **pending** (`emailVerified: false`) until the emailed code is confirmed. No tokens are issued while pending.
+
+### `POST /api/auth/email/sign-up`
+
+```json
+{ "email": "jane@example.com", "password": "secret123", "fullName": "Jane Roe" }
+```
+
+| Field | Rules |
+|---|---|
+| `email` | Valid email. Trimmed and lowercased |
+| `password` | 8 to 128 characters |
+| `fullName` | Optional, 1 to 100 characters |
+
+**`201`** (no cookies):
+
+```json
+{ "status": 201, "message": "verification code sent", "data": { "email": "jane@example.com" } }
+```
+
+| Status | When |
+|---|---|
+| 400 | Validation failed |
+| 409 | Email already registered |
+| 429 | Rate limit |
+| 500 | Account created but the email couldn't be sent. Call `otp/send` to get a new code |
+
+**Rate limit:** 5 per 15 minutes.
+
+### `POST /api/auth/otp/verify`
+
+```json
+{ "email": "jane@example.com", "code": "123456" }
+```
+
+**`200`:** marks the email verified, deletes the code, sets both cookies and returns `data.user`.
+
+| Status | When |
+|---|---|
+| 400 | Wrong, expired or missing code, unknown email, or the account is already verified or disabled. All use the same message, `invalid or expired code` |
+| 429 | Too many attempts. The code is deleted, so request a new one |
+
+Each attempt counts, including wrong ones. After 5 the code is locked even if the next one is correct. **Rate limit:** 10 per 10 minutes.
+
+### `POST /api/auth/otp/send`
+
+```json
+{ "email": "jane@example.com" }
+```
+
+Sends a new code to a pending account. The reply is the same whether or not the account exists or is pending, so it can't be used to discover registered emails.
+
+**`200`:** `"if the account is pending verification, a code was sent"`. If a code was requested less than 60 seconds ago, nothing is sent and the reply is still `200`. **Rate limit:** 5 per 10 minutes.
+
+---
+
+## Email sign-in
+
+### `POST /api/auth/email/sign-in`
+
+```json
+{ "email": "jane@example.com", "password": "secret123" }
+```
+
+**`200`:** sets both cookies and returns `data.user`.
+
+| Status | Message | When |
+|---|---|---|
+| 401 | `invalid email or password. if you signed up with Google, use Continue with Google` | Unknown email, wrong password, **or** a Google-only account with no password. One message for all three, with equalized timing |
+| 403 | `account disabled` | Correct password, but the account is disabled |
+| 403 | `email not verified` | Correct password, but the email isn't verified. Use `otp/send` |
+| 400 | | Validation failed |
+
+The 403 cases are only shown after the password is proven correct. Sign-in never sends an OTP. A Google-only user adds a password through **forgot password**. **Rate limit:** 10 per 15 minutes.
+
+---
+
+## Password reset
+
+### `POST /api/auth/password/forgot`
+
+```json
+{ "email": "jane@example.com" }
+```
+
+**`200`:** `"if an account exists for this email, a reset code was sent"`. A code is only sent to verified, enabled accounts, and that includes Google-only accounts. The reply is identical in every other case. Reset codes are separate from signup codes: one can't be used for the other. **Rate limit:** 5 per 10 minutes.
+
+### `POST /api/auth/password/reset`
+
+```json
+{ "email": "jane@example.com", "code": "654321", "password": "a-new-password" }
+```
+
+**`200`:** `"password updated, please sign in"`. The password is changed, the code is deleted, **all refresh tokens for the user are revoked** (every device signs out), and the auth cookies are cleared. The user must sign in again.
+
+| Status | When |
+|---|---|
+| 400 | Wrong, expired or missing code, unknown, unverified or disabled account, or a weak password |
+| 429 | Too many attempts on the code |
+
+**Rate limit:** 10 per 10 minutes.
+
+---
+
+## Session
+
+### `POST /api/auth/refresh`
+
+No body. Reads the `refresh_token` cookie.
+
+**`200`:** issues a new access token and a new refresh token, and returns `data.user`. The old refresh token stops working.
+
+**`401`** clears both cookies when the cookie is missing, invalid, expired, belongs to a disabled user, or was already used. **A refresh token that is validly signed but no longer stored is treated as stolen, and every session for that user is revoked.**
+
+If your client has several tabs or requests, send only one refresh at a time and share the result. Two simultaneous refreshes look like a replay. **Rate limit:** 30 per 5 minutes.
+
+### `POST /api/auth/logout`
+
+No body. Deletes the current refresh token and clears both cookies. Always `200`, even when already signed out. It only ends the current session. **Rate limit:** 20 per 5 minutes.
+
+The access token isn't revocable. It stops working only when it expires (15 minutes by default), or immediately if the account is disabled.
+
+### `GET /api/auth/me`
+
+**`200`:** `data.user`. **401** when the token is missing, invalid or expired, or the user is gone or disabled. **Rate limit:** 60 per 5 minutes.
+
+### `PATCH /api/auth/me`
+
+```json
+{ "fullName": "Jane R.", "avatarUrl": "https://example.com/jane.png" }
+```
+
+| Field | Rules |
+|---|---|
+| `fullName` | 1 to 100 characters, or `null` to clear |
+| `avatarUrl` | `https` URL up to 2048 characters, or `null` to clear |
+
+Omit a field to leave it unchanged. At least one field is required. Unknown fields, such as `email`, are ignored. The target is always the signed-in user.
+
+**`200`:** the updated `data.user`. **400** for an empty body or invalid values. **Rate limit:** 20 per 5 minutes.
+
+---
+
 ## Admin
 
 All admin routes require authentication (401 otherwise) and the `ADMIN` role (403 otherwise). `:userId` must be a UUID.
@@ -68,7 +322,7 @@ Adding a role someone already has, or removing one they don't have, is not an er
 
 ### `DELETE /api/admin/users/:userId`
 
-Deletes the user. Their profile, linked providers, codes, refresh tokens and roles are removed with them (cascade). Their posts are handled by the schema's rule for `Post.authorId`.
+Deletes the user. Their profile, linked providers, codes, refresh tokens and roles are removed with them (cascade).
 
 **`200`:** `data: { "userId": "0b9f…" }`.
 
@@ -79,41 +333,31 @@ Deletes the user. Their profile, linked providers, codes, refresh tokens and rol
 | 404 | User not found |
 | 500 | The delete failed |
 
-The target's access token keeps working until it expires (15 minutes by default), unless the user is gone: every authenticated request reloads the user, so a deleted account gets a 401 on its next request.
-````
+Every authenticated request reloads the user, so a deleted account gets a 401 on its next request, even if its access token hasn't expired.
 
 ---
 
-## 3. Demo web client
+## Example: sign up and call a protected route
 
-Add this after `## Example: sign up and call a protected route`.
+```bash
+# 1. Sign up (a code is emailed)
+curl -X POST http://localhost:4001/api/auth/email/sign-up \
+  -H "Content-Type: application/json" \
+  -d '{"email":"jane@example.com","password":"secret123"}'
 
-````md
-## Demo web client
+# 2. Verify the code and keep the cookies
+curl -c cookies.txt -X POST http://localhost:4001/api/auth/otp/verify \
+  -H "Content-Type: application/json" \
+  -d '{"email":"jane@example.com","code":"123456"}'
 
-`public/` holds a small browser client for the API. It has no build step and no dependencies.
-
-| File | Purpose |
-|---|---|
-| `public/index.html` | Markup for sign-in, sign-up, verification, password reset, posts, profile and the admin user list |
-| `public/styles.css` | Styles, with light and dark themes |
-| `public/app.js` | Calls the API and renders the results |
-
-**Serve it from the same origin as the API.** The auth cookies are `sameSite=strict` and scoped to `/api` and `/api/auth`, so a page on another origin can't use them. Add this before your routes are mounted:
-
-```ts
-import express from "express"
-import path from "node:path"
-
-app.use(express.static(path.join(process.cwd(), "public")))
+# 3. Call a protected route
+curl -b cookies.txt http://localhost:4001/api/auth/me
 ```
 
-`index.html` then replaces the welcome message at `GET /`. Run the server and open `http://localhost:4001/`.
+The refresh cookie is only sent to paths under `/api/auth`, so `-b cookies.txt` works for both.
 
-What the client does:
+## Next
 
-- **Sign-in and sign-up** use the email flow, plus a Continue with Google link to `/api/auth/google/redirect`. An unverified account is sent to the code screen automatically.
-- **Session handling:** on a 401 the client calls `/api/auth/refresh` once, shares that result between any parallel requests, and retries. This avoids the replay detection described under `POST /api/auth/refresh`.
-- **Controls follow `permissions`:** Edit and Delete appear on a post only if the user holds the matching `:own` or `:any` permission. The Users tab appears only with `users:read`. This is for convenience only, since the server enforces every rule.
-- **Safe rendering:** all user content is inserted as text, never as HTML, and the client uses no inline scripts, so it works under a strict `Content-Security-Policy` such as Helmet's default.
-````
+- [adding-endpoints.md](./adding-endpoints.md) to add an endpoint
+- [architecture.md](./architecture.md) for how requests flow through the system
+- [testing.md](./testing.md) to test an endpoint
