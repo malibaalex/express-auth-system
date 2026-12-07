@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 
-import Base from "../base.js"
+import Base from "./base.js"
 
 abstract class BaseControlller extends Base {
   /**

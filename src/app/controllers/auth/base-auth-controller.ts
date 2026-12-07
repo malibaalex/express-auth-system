@@ -1,6 +1,6 @@
 import { randomInt } from "node:crypto"
 import { Response } from "express"
-import BaseControlller from "./base-controller.js"
+import BaseControlller from "@/core/base/base-controller.js"
 import logger from "@/core/utils/utils-logger.js"
 import { OTP, ROLES } from "@/core/utils/utils-constants.js"
 import type { Access, UserWithProfile } from "@/types/user.js"
