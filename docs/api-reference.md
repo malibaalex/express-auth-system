@@ -19,11 +19,10 @@ All routes are mounted under `/api`, except the welcome route.
 | POST | `/api/auth/logout` | No | | Revoke the current refresh token, clear cookies |
 | GET | `/api/auth/me` | Yes | | Current user with roles and permissions |
 | PATCH | `/api/auth/me` | Yes | | Update the current user's profile |
-| GET | `/api/posts/list` | Yes | `posts:read` | List posts (paginated) |
-| POST | `/api/posts/create` | Yes | `posts:create` | Create a post |
-| GET | `/api/posts/:id` | Yes | `posts:read` | Get one post |
-| PATCH | `/api/posts/:id` | Yes | `posts:update:own` or `posts:update:any` | Update a post |
-| DELETE | `/api/posts/:id` | Yes | `posts:delete:own` or `posts:delete:any` | Delete a post |
+| GET | `/api/admin/users` | Yes | `ADMIN` role | List users |
+| GET | `/api/admin/users/:userId` | Yes | `ADMIN` role | Get one user |
+| POST | `/api/admin/users/:userId/roles` | Yes | `ADMIN` role | Add or remove a role |
+| DELETE | `/api/admin/users/:userId` | Yes | `ADMIN` role | Delete a user |
 
 ## Response format
 
@@ -284,57 +283,57 @@ Omit a field to leave it unchanged. At least one field is required. Unknown fiel
 
 ---
 
-## Posts
+## Admin
 
-A post:
+All admin routes require authentication (401 otherwise) and the `ADMIN` role (403 otherwise). `:userId` must be a UUID.
 
-```json
-{
-  "id": "6f1d…",
-  "title": "Hello",
-  "content": "World",
-  "authorId": "0b9f…",
-  "createdAt": "2026-11-18T09:30:00.000Z",
-  "updatedAt": "2026-11-18T09:30:00.000Z"
-}
-```
+### `GET /api/admin/users`
 
-All post routes require authentication (401 otherwise) and the permission shown (403 `insufficient permissions` otherwise).
+**`200`:** the list of users. **Rate limit:** 30 per 5 minutes.
 
-### `GET /api/posts/list`
+### `GET /api/admin/users/:userId`
 
-| Query | Default | Rules |
-|---|---|---|
-| `page` | `1` | Integer, 1 or more |
-| `pageSize` | `10` | Integer, 1 to 50 |
+**`200`:** one user. **404** if the user doesn't exist. **Rate limit:** 30 per 5 minutes.
 
-**`200`:** `{ "items": [Post], "page": 1, "pageSize": 10, "total": 42 }`, newest first. **400** for invalid query values. **Rate limit:** 60 per 5 minutes.
-
-### `POST /api/posts/create`
+### `POST /api/admin/users/:userId/roles`
 
 ```json
-{ "title": "Hello", "content": "World" }
+{ "role": "ADMIN", "action": "add" }
 ```
 
-`title` is 1 to 150 characters, and `content` is 1 to 10,000. The author is always the signed-in user, and an `authorId` in the body is ignored. **`201`:** `data.post`. **Rate limit:** 20 per 5 minutes.
+| Field | Rules |
+|---|---|
+| `role` | A known role name: `USER` or `ADMIN` |
+| `action` | `add` or `remove` |
 
-### `GET /api/posts/:id`
-
-**`200`:** `data.post`. **400** if `id` isn't a UUID. **404** if the post doesn't exist. **Rate limit:** 60 per 5 minutes.
-
-### `PATCH /api/posts/:id`
+**`200`:** the user's roles after the change.
 
 ```json
-{ "title": "New title" }
+{ "status": 200, "message": "success", "data": { "userId": "0b9f…", "roles": ["USER", "ADMIN"] } }
 ```
 
-Send `title`, `content` or both (at least one). **Owners** need `posts:update:own`, and **everyone else** needs `posts:update:any`.
+| Status | When |
+|---|---|
+| 400 | Invalid `userId`, unknown `role`, or `action` isn't `add` or `remove` |
+| 403 | An admin tried to remove their own `ADMIN` role |
+| 404 | User or role not found |
 
-**`200`:** `data.post`. **400** for an invalid id or empty body. **403** if you aren't the owner and don't have `:any`. **404** if the post doesn't exist. **Rate limit:** 30 per 5 minutes.
+Adding a role someone already has, or removing one they don't have, is not an error. The change applies on the target's next request, because roles are reloaded on every request.
 
-### `DELETE /api/posts/:id`
+### `DELETE /api/admin/users/:userId`
 
-Same ownership rule, with `posts:delete:own` and `posts:delete:any`. **`200`:** `"post deleted"`. **Rate limit:** 30 per 5 minutes.
+Deletes the user. Their profile, linked providers, codes, refresh tokens and roles are removed with them (cascade).
+
+**`200`:** `data: { "userId": "0b9f…" }`.
+
+| Status | When |
+|---|---|
+| 400 | Invalid `userId` |
+| 403 | An admin tried to delete their own account |
+| 404 | User not found |
+| 500 | The delete failed |
+
+Every authenticated request reloads the user, so a deleted account gets a 401 on its next request, even if its access token hasn't expired.
 
 ---
 

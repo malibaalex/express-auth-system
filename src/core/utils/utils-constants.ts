@@ -53,4 +53,7 @@ export const PERMISSIONS = {
   POSTS_DELETE_ANY: "posts:delete:any",
 } as const
 
+export type Role = (typeof ROLES)[keyof typeof ROLES]
+export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]
+
 export type ResponseKey = keyof typeof HTTP_STATUS & keyof typeof HTTP_MSG

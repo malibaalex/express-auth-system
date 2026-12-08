@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto"
 import { Request, Response } from "express"
 import passport from "passport"
 import Strategies from "@/core/strategie/index.js"
-import BaseAuthController from "@/core/base/controller/base-auth-controller.js"
+import BaseAuthController from "@/app/controllers/auth/base-auth-controller.js"
 
 class GoogleRedirectController extends BaseAuthController {
   protected async module(req: Request, res: Response): Promise<void> {

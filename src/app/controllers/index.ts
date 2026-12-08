@@ -1,11 +1,11 @@
+import Admin from "./admin/index.js"
 import Auth from "./auth/index.js"
-import Post from "./post/index.js"
 import User from "./user/index.js"
 
 const Controllers = {
   Auth,
+  Admin,
   User,
-  Post,
 }
 
 export default Controllers

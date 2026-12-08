@@ -1,4 +1,4 @@
-import BaseAuthController from "@/core/base/controller/base-auth-controller.js"
+import BaseAuthController from "@/app/controllers/auth/base-auth-controller.js"
 import { Request, Response } from "express"
 
 class MeController extends BaseAuthController {
